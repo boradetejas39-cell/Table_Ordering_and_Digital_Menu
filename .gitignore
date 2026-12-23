@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Vite production build
+dist/
+dist-ssr/
+*.local
+
+# Local runtime order database (contains test orders & guest info)
+server/db.json
+
+# Environment variables & API secrets
+.env
+.env.local
+.env.*.local
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
