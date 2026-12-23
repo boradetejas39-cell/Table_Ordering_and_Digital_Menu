@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchState } from './api/client.js';
+import { API_BASE_URL, fetchState } from './api/client.js';
 import { initialState } from './data/initialData.js';
 import CustomerView from './components/CustomerView.jsx';
 import KitchenView from './components/KitchenView.jsx';
@@ -70,7 +70,7 @@ export default function App() {
       .then((data) => setAppState(data))
       .catch(() => {});
 
-    const es = new EventSource('/api/events');
+    const es = new EventSource(`${API_BASE_URL}/api/events`);
     es.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
@@ -82,7 +82,17 @@ export default function App() {
       }
     };
 
+    // Fallback sync poll in case Render free-tier wakes from sleep
+    const fallbackTimer = setInterval(() => {
+      if (es.readyState !== EventSource.OPEN) {
+        fetchState()
+          .then((data) => setAppState(data))
+          .catch(() => {});
+      }
+    }, 8000);
+
     return () => {
+      clearInterval(fallbackTimer);
       es.close();
     };
   }, [initialState.schemaVersion]);
