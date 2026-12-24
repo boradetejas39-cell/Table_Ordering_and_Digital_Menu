@@ -986,6 +986,202 @@ button {
   background: linear-gradient(90deg, var(--gold-primary), var(--gold-light));
 }
 
+/* VISUAL TABLE MANAGEMENT FLOOR PLAN (/admin) */
+.floor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 20px;
+}
+
+.floor-table-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.floor-table-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--gold-primary);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+}
+
+.floor-table-card.booked {
+  border-color: rgba(34, 197, 94, 0.52);
+  background: linear-gradient(165deg, rgba(34, 197, 94, 0.07) 0%, var(--bg-card) 52%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), 0 0 22px rgba(34, 197, 94, 0.12);
+}
+
+.status-dot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.status-dot-pill.booked {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #4ade80;
+}
+
+.status-dot-pill.vacant {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-dim);
+}
+
+.green-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 10px #22c55e, 0 0 18px rgba(34, 197, 94, 0.8);
+  animation: pulseGreenDot 1.8s infinite ease-in-out;
+}
+
+.vacant-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  opacity: 0.5;
+}
+
+@keyframes pulseGreenDot {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.75;
+  }
+}
+
+/* Architectural Top-Down Table + Chairs Blueprint */
+.table-blueprint-stage {
+  background: rgba(13, 10, 9, 0.55);
+  border: 1px dashed rgba(218, 173, 120, 0.18);
+  border-radius: var(--radius-md);
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 176px;
+}
+
+.chair-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.chair-node {
+  width: 30px;
+  height: 22px;
+  border-radius: 7px 7px 4px 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1.5px solid rgba(218, 173, 120, 0.25);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--text-dim);
+  transition: all 0.2s ease;
+}
+
+.chair-node.bottom {
+  border-radius: 4px 4px 7px 7px;
+}
+
+.chair-node.occupied {
+  background: rgba(34, 197, 94, 0.24);
+  border-color: #22c55e;
+  color: #4ade80;
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.28);
+}
+
+.table-surface {
+  min-width: 136px;
+  height: 76px;
+  padding: 10px 18px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #2b1f1a, #1d1512);
+  border: 2px solid var(--border-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 20px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.table-surface.wide {
+  min-width: 186px;
+}
+
+.table-surface.grand {
+  min-width: 230px;
+}
+
+.table-surface.round {
+  min-width: 106px;
+  width: 106px;
+  height: 82px;
+  border-radius: 999px;
+}
+
+.table-surface.booked {
+  border-color: #22c55e;
+  box-shadow: 0 0 18px rgba(34, 197, 94, 0.2), 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.seat-ticks-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border-subtle);
+}
+
+.seat-tick-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.seat-tick-dot.active {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: #22c55e;
+  color: #4ade80;
+}
+
 @media (max-width: 900px) {
   .panel-shell {
     grid-template-columns: 1fr;

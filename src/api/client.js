@@ -46,11 +46,11 @@ export async function createServiceRequest(payload) {
   return res.json();
 }
 
-export async function resolveServiceRequest(requestId) {
+export async function resolveServiceRequest(requestId, extra = {}) {
   const res = await fetch(apiUrl(`/api/service-requests/${requestId}`), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status: 'resolved' }),
+    body: JSON.stringify({ status: 'resolved', ...extra }),
   });
   if (!res.ok) throw new Error('Failed to resolve request');
   return res.json();
@@ -112,5 +112,25 @@ export async function deleteTable(tableId) {
     method: 'DELETE',
   });
   if (!res.ok) throw new Error('Failed to delete table');
+  return res.json();
+}
+
+export async function notifyTableQrScan(payload) {
+  const res = await fetch(apiUrl('/api/table-scan'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function releaseTableSession(tableNumber) {
+  const res = await fetch(apiUrl('/api/table-release'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tableNumber }),
+  });
+  if (!res.ok) throw new Error('Failed to release table');
   return res.json();
 }

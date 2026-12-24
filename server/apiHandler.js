@@ -27,16 +27,18 @@ function loadDb() {
         }
 
         const waterItem = initialState.menuItems.find((m) => m.id === 'item-11');
-        if (
-          waterItem &&
-          Array.isArray(parsed.menuItems) &&
-          !parsed.menuItems.some(
+        if (waterItem && Array.isArray(parsed.menuItems)) {
+          const existingWater = parsed.menuItems.find(
             (m) =>
               m.id === 'item-11' || m.name.toLowerCase().includes('water bottle')
-          )
-        ) {
-          parsed.menuItems.push(structuredClone(waterItem));
-          changed = true;
+          );
+          if (!existingWater) {
+            parsed.menuItems.push(structuredClone(waterItem));
+            changed = true;
+          } else if (Number(existingWater.price) !== 20) {
+            existingWater.price = 20;
+            changed = true;
+          }
         }
 
         if (Array.isArray(parsed.orders)) {
@@ -54,6 +56,11 @@ function loadDb() {
               }
             }
           }
+        }
+
+        if (!parsed.tableSessions || typeof parsed.tableSessions !== 'object') {
+          parsed.tableSessions = {};
+          changed = true;
         }
 
         if (parsed.schemaVersion !== initialState.schemaVersion) {
@@ -263,6 +270,7 @@ export function createRestaurantApiHandler() {
           tableCode,
           guestName,
           guestPhone,
+          memberCount,
           items,
           notes,
         } = body;
@@ -294,6 +302,19 @@ export function createRestaurantApiHandler() {
           });
         }
 
+        const resolvedGuestPhone =
+          guestPhone?.trim() || existingOrder?.guestPhone || '';
+        if (!resolvedGuestPhone) {
+          return sendJson(req, res, 400, {
+            error: 'Please enter your mobile number before confirming the order.',
+          });
+        }
+
+        const resolvedMemberCount = Math.max(
+          1,
+          Number(memberCount || existingOrder?.memberCount || 1)
+        );
+
         const tableMeta = state.tables.find(
           (t) => String(t.number) === String(tableNumber)
         );
@@ -308,6 +329,20 @@ export function createRestaurantApiHandler() {
         const assignedWaiter =
           existingOrder?.waiterName ||
           pickDefaultWaiter(tableNumber, state.waiters);
+
+        if (!state.tableSessions) state.tableSessions = {};
+        state.tableSessions[String(tableNumber)] = {
+          tableNumber: String(tableNumber),
+          tableCode: resolvedTableCode,
+          booked: true,
+          status: 'occupied',
+          guestName: resolvedGuestName,
+          guestPhone: resolvedGuestPhone,
+          memberCount: resolvedMemberCount,
+          scannedAt:
+            state.tableSessions[String(tableNumber)]?.scannedAt || nowIso,
+          updatedAt: nowIso,
+        };
 
         if (existingOrder) {
           const prevRounds =
@@ -345,7 +380,8 @@ export function createRestaurantApiHandler() {
           existingOrder.rounds = [...prevRounds, newRound];
           existingOrder.items = [...existingOrder.items, ...roundItems];
           existingOrder.guestName = resolvedGuestName;
-          if (guestPhone?.trim()) existingOrder.guestPhone = guestPhone.trim();
+          existingOrder.guestPhone = resolvedGuestPhone;
+          existingOrder.memberCount = resolvedMemberCount;
           existingOrder.waiterName = assignedWaiter;
 
           const totals = computeTotals(existingOrder.items, taxRate);
@@ -382,7 +418,8 @@ export function createRestaurantApiHandler() {
           tableLabel: resolvedTableLabel,
           tableSeats: tableMeta?.seats || 4,
           guestName: resolvedGuestName,
-          guestPhone: guestPhone?.trim() || '',
+          guestPhone: resolvedGuestPhone,
+          memberCount: resolvedMemberCount,
           waiterName: assignedWaiter,
           items: round1Items,
           rounds: [round1],
@@ -430,6 +467,9 @@ export function createRestaurantApiHandler() {
 
         if (body.status) {
           order.status = body.status;
+          if (body.status === 'cancelled' && state.tableSessions) {
+            delete state.tableSessions[String(order.tableNumber)];
+          }
         }
 
         if (body.paymentMethod) {
@@ -446,6 +486,9 @@ export function createRestaurantApiHandler() {
               });
             }
             order.status = 'completed';
+            if (state.tableSessions) {
+              delete state.tableSessions[String(order.tableNumber)];
+            }
           }
         }
 
@@ -455,15 +498,19 @@ export function createRestaurantApiHandler() {
         return sendJson(req, res, 200, order);
       }
 
-      // Service Request (Call Waiter / Request Bill / Water)
+      // Service Request (Call Waiter / Request Bill / Water Bottle)
       if (method === 'POST' && pathname === '/api/service-requests') {
         const body = await readJsonBody(req);
+        const qty = Math.max(1, Number(body.quantity || 1));
         const reqItem = {
           id: `srv-${Date.now()}`,
           tableNumber: String(body.tableNumber || '1'),
           type: body.type || 'waiter',
+          quantity: body.type === 'water' ? qty : 1,
+          unitPrice: body.type === 'water' ? 20 : 0,
           note: body.note || '',
           status: 'pending',
+          billed: false,
           createdAt: new Date().toISOString(),
         };
         state.serviceRequests.unshift(reqItem);
@@ -472,16 +519,148 @@ export function createRestaurantApiHandler() {
         return sendJson(req, res, 201, reqItem);
       }
 
-      // Resolve Service Request
+      // Resolve Service Request (If type === 'water', automatically add ₹20 per bottle to the table's active bill!)
       if (
         method === 'PATCH' &&
         pathname.startsWith('/api/service-requests/')
       ) {
         const reqId = pathname.replace('/api/service-requests/', '');
+        const body = await readJsonBody(req);
         const target = state.serviceRequests.find((r) => r.id === reqId);
         if (!target)
           return sendJson(req, res, 404, { error: 'Request not found' });
+
+        const wasAlreadyBilled = Boolean(target.billed);
         target.status = 'resolved';
+
+        if (target.type === 'water' && !wasAlreadyBilled) {
+          const bottles = Math.max(
+            1,
+            Number(body.quantity || target.quantity || 1)
+          );
+          const WATER_PRICE = 20;
+          target.quantity = bottles;
+          target.unitPrice = WATER_PRICE;
+          target.billed = true;
+
+          const tblNum = String(target.tableNumber || '1');
+          const taxRate = Number(state.restaurant.taxRate ?? 0.05);
+          const nowIso = new Date().toISOString();
+          const tableMeta = state.tables.find(
+            (t) => String(t.number) === tblNum
+          );
+          const resolvedTableCode =
+            tableMeta?.code || `TBL-${tblNum.padStart(2, '0')}`;
+          const resolvedTableLabel =
+            tableMeta?.label || `Table ${tblNum.padStart(2, '0')}`;
+          const assignedWaiter = pickDefaultWaiter(tblNum, state.waiters);
+
+          const existingOrder = state.orders.find(
+            (o) =>
+              String(o.tableNumber) === tblNum &&
+              o.paymentStatus !== 'paid' &&
+              o.status !== 'completed' &&
+              o.status !== 'cancelled'
+          );
+
+          if (existingOrder) {
+            const prevRounds =
+              Array.isArray(existingOrder.rounds) &&
+              existingOrder.rounds.length > 0
+                ? existingOrder.rounds
+                : [];
+            const nextRoundNum = prevRounds.length + 1;
+            const waterLineItem = {
+              cartItemId: `water-${Date.now()}`,
+              menuItemId: 'item-11',
+              name: 'Packaged Water Bottle (1L)',
+              price: WATER_PRICE,
+              quantity: bottles,
+              selectedAddons: [],
+              note: target.note || 'Delivered via Table Water Request',
+              roundNumber: nextRoundNum,
+            };
+            const waterRound = {
+              id: `rnd-water-${Date.now()}`,
+              roundNumber: nextRoundNum,
+              kotNumber: `${existingOrder.orderNumber}-W${nextRoundNum}`,
+              items: [waterLineItem],
+              notes: 'Water Bottle Delivered',
+              status: 'served', // Already resolved & delivered to customer!
+              waiterName: existingOrder.waiterName || assignedWaiter,
+              createdAt: nowIso,
+            };
+
+            existingOrder.rounds = [...prevRounds, waterRound];
+            existingOrder.items = [...existingOrder.items, waterLineItem];
+            const totals = computeTotals(existingOrder.items, taxRate);
+            Object.assign(existingOrder, totals);
+            existingOrder.status = deriveOverallStatus(existingOrder.rounds);
+            existingOrder.updatedAt = nowIso;
+          } else {
+            // Start an active running bill on this table with the delivered water bottle(s)
+            const sess = state.tableSessions?.[tblNum];
+            const orderNum = state.nextOrderNumber++;
+            const waterLineItem = {
+              cartItemId: `water-${Date.now()}`,
+              menuItemId: 'item-11',
+              name: 'Packaged Water Bottle (1L)',
+              price: WATER_PRICE,
+              quantity: bottles,
+              selectedAddons: [],
+              note: target.note || 'Delivered via Table Water Request',
+              roundNumber: 1,
+            };
+            const waterRound = {
+              id: `rnd-water-${Date.now()}`,
+              roundNumber: 1,
+              kotNumber: `${orderNum}-W1`,
+              items: [waterLineItem],
+              notes: 'Water Bottle Delivered',
+              status: 'served',
+              waiterName: assignedWaiter,
+              createdAt: nowIso,
+            };
+            const totals = computeTotals([waterLineItem], taxRate);
+
+            const newWaterOrder = {
+              id: `ord-${Date.now()}`,
+              sessionId: `SES-T${tblNum.padStart(2, '0')}-${orderNum}`,
+              orderNumber: orderNum,
+              tableNumber: tblNum,
+              tableCode: resolvedTableCode,
+              tableLabel: resolvedTableLabel,
+              tableSeats: tableMeta?.seats || 4,
+              guestName: sess?.guestName || '',
+              guestPhone: sess?.guestPhone || '',
+              memberCount: Number(sess?.memberCount || 1),
+              waiterName: assignedWaiter,
+              items: [waterLineItem],
+              rounds: [waterRound],
+              notes: '',
+              paymentMethod: 'pending',
+              paymentStatus: 'unpaid',
+              status: 'served',
+              ...totals,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+
+            if (!state.tableSessions) state.tableSessions = {};
+            state.tableSessions[tblNum] = {
+              ...sess,
+              tableNumber: tblNum,
+              tableCode: resolvedTableCode,
+              booked: true,
+              status: 'occupied',
+              scannedAt: sess?.scannedAt || nowIso,
+              updatedAt: nowIso,
+            };
+
+            state.orders.unshift(newWaterOrder);
+          }
+        }
+
         saveDb(state);
         broadcast('service_request_updated');
         return sendJson(req, res, 200, target);
@@ -536,6 +715,51 @@ export function createRestaurantApiHandler() {
         state.menuItems = state.menuItems.filter((m) => m.id !== itemId);
         saveDb(state);
         broadcast('menu_updated');
+        return sendJson(req, res, 200, { ok: true });
+      }
+
+      // Mark Table as Booked / Occupied (Green Dot) immediately when customer scans Table QR
+      if (method === 'POST' && pathname === '/api/table-scan') {
+        const body = await readJsonBody(req);
+        const tblNum = String(body.tableNumber || '').trim();
+        if (!tblNum) {
+          return sendJson(req, res, 400, { error: 'tableNumber is required' });
+        }
+        if (!state.tableSessions) state.tableSessions = {};
+        const existingSession = state.tableSessions[tblNum];
+        const nowIso = new Date().toISOString();
+
+        state.tableSessions[tblNum] = {
+          tableNumber: tblNum,
+          tableCode:
+            body.tableCode ||
+            existingSession?.tableCode ||
+            `TBL-${tblNum.padStart(2, '0')}`,
+          booked: true,
+          status: existingSession?.status || 'qr_scanned',
+          guestName: body.guestName?.trim() || existingSession?.guestName || '',
+          guestPhone:
+            body.guestPhone?.trim() || existingSession?.guestPhone || '',
+          memberCount: Number(
+            body.memberCount || existingSession?.memberCount || 0
+          ),
+          scannedAt: existingSession?.scannedAt || nowIso,
+          updatedAt: nowIso,
+        };
+        saveDb(state);
+        broadcast('table_scanned');
+        return sendJson(req, res, 200, state.tableSessions[tblNum]);
+      }
+
+      // Release / Reset a scanned table back to Vacant from Admin Panel
+      if (method === 'POST' && pathname === '/api/table-release') {
+        const body = await readJsonBody(req);
+        const tblNum = String(body.tableNumber || '').trim();
+        if (state.tableSessions && tblNum) {
+          delete state.tableSessions[tblNum];
+          saveDb(state);
+          broadcast('table_released');
+        }
         return sendJson(req, res, 200, { ok: true });
       }
 

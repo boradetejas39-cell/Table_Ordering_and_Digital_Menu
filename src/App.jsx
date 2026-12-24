@@ -21,6 +21,9 @@ function parseRouteFromLocation() {
 
   // Dedicated per-table QR path: /table/4 or /?table=4&qr=TBL-04 (or main landing page /)
   const tablePathMatch = pathname.match(/^\/table\/([^/]+)$/i);
+  const isQrScan = Boolean(
+    tablePathMatch || params.get('table') || params.get('qr')
+  );
   const resolvedTable = tablePathMatch
     ? decodeURIComponent(tablePathMatch[1])
     : params.get('table') || '1';
@@ -32,6 +35,7 @@ function parseRouteFromLocation() {
     route: 'customer',
     tableNumber: String(resolvedTable),
     qrCode: resolvedQr,
+    isQrScan,
   };
 }
 
@@ -107,6 +111,7 @@ export default function App() {
           state={appState}
           tableNumber={routeState.tableNumber}
           scannedQrCode={routeState.qrCode}
+          isQrScan={routeState.isQrScan}
           showToast={showToast}
         />
       )}

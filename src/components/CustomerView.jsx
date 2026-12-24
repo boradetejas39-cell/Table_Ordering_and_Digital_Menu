@@ -23,10 +23,16 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { createServiceRequest, placeOrder, updateOrderStatus } from '../api/client.js';
+import {
+  createServiceRequest,
+  notifyTableQrScan,
+  placeOrder,
+  updateOrderStatus,
+} from '../api/client.js';
 import { formatINR } from '../utils/currency.js';
 
 const ORDER_PHASES = [
@@ -51,7 +57,13 @@ function makeSignature(menuItemId, addons = [], note = '') {
   return `${menuItemId}::${addonKey}::${note.trim().toLowerCase()}`;
 }
 
-export default function CustomerView({ state, tableNumber, scannedQrCode, showToast }) {
+export default function CustomerView({
+  state,
+  tableNumber,
+  scannedQrCode,
+  isQrScan,
+  showToast,
+}) {
   const { restaurant, categories, menuItems, tables, orders } = state;
   const currency = restaurant.currency || '₹';
   const storageKey = `qr_table_cart_v3_${tableNumber}`;
@@ -95,12 +107,17 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
 
   const [cartOpen, setCartOpen] = useState(false);
   const [guestName, setGuestName] = useState('');
-  const [nameError, setNameError] = useState('');
-  const nameInputRef = useRef(null);
   const [guestPhone, setGuestPhone] = useState('');
+  const [memberCount, setMemberCount] = useState(2);
+  const [formError, setFormError] = useState('');
+  const nameInputRef = useRef(null);
+  const phoneInputRef = useRef(null);
   const [orderNotes, setOrderNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [requestBusy, setRequestBusy] = useState(false);
+  const [waterModalOpen, setWaterModalOpen] = useState(false);
+  const [waterBottleQty, setWaterBottleQty] = useState(1);
+  const [waterTempNote, setWaterTempNote] = useState('Room Temperature');
 
   // Final Combined Running Bill & Payment Modal
   const [billModalOpen, setBillModalOpen] = useState(false);
@@ -134,13 +151,23 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
     [orders, tableNumber]
   );
 
-  // Auto-fill Guest Name & Phone when adding more items to an existing active order
+  // Auto-fill Guest Name, Phone & Seated Member Count when adding more items to an existing active order
   useEffect(() => {
     if (activeOrder) {
       if (activeOrder.guestName && !guestName) setGuestName(activeOrder.guestName);
       if (activeOrder.guestPhone && !guestPhone) setGuestPhone(activeOrder.guestPhone);
+      if (activeOrder.memberCount) setMemberCount(Number(activeOrder.memberCount));
     }
   }, [activeOrder, guestName, guestPhone]);
+
+  // Immediately notify backend when customer scans a table's QR code so Admin sees Green Dot (Booked) live!
+  useEffect(() => {
+    if (!isQrScan || !tableNumber) return;
+    notifyTableQrScan({
+      tableNumber: String(tableNumber),
+      tableCode: currentTableObj.code,
+    }).catch(() => {});
+  }, [isQrScan, tableNumber, currentTableObj.code]);
 
   // Dynamic UPI QR for combined running bill
   useEffect(() => {
@@ -321,26 +348,37 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
     showToast(`Added +1 ${orderedItem.name} — add more items or tap below to send to kitchen!`);
   };
 
-  // Sends ALL selected cart items together in the same order (requires customer name!)
+  // Sends ALL selected cart items together in the same order (requires Name, Mobile Number & Member Count!)
   const handleSendDishesToKitchen = async (e) => {
     e.preventDefault();
     if (cart.length === 0 || submitting) return;
 
     const trimmedName = guestName.trim();
     if (!trimmedName) {
-      setNameError('Please enter your name before confirming the order.');
+      setFormError('Please enter your name before confirming the order.');
       nameInputRef.current?.focus();
       showToast('Please enter your name before confirming the order.');
       return;
     }
-    setNameError('');
+
+    const trimmedPhone = guestPhone.trim();
+    if (!trimmedPhone || trimmedPhone.replace(/\D/g, '').length < 10) {
+      setFormError('Please enter a valid 10-digit mobile number.');
+      phoneInputRef.current?.focus();
+      showToast('Please enter your 10-digit mobile number.');
+      return;
+    }
+
+    const pax = Math.max(1, Number(memberCount || 1));
+    setFormError('');
     setSubmitting(true);
     try {
       const updatedOrder = await placeOrder({
         tableNumber: currentTableObj.number,
         tableCode: currentTableObj.code,
         guestName: trimmedName,
-        guestPhone,
+        guestPhone: trimmedPhone,
+        memberCount: pax,
         items: cart,
         notes: orderNotes,
       });
@@ -394,17 +432,30 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
     }
   };
 
-  const handleServiceAction = async (type, label) => {
+  const handleServiceAction = async (type, label, extra = {}) => {
     if (requestBusy) return;
     setRequestBusy(true);
     try {
-      await createServiceRequest({ tableNumber, type });
+      await createServiceRequest({ tableNumber, type, ...extra });
       showToast(`${label} sent for Table ${tableNumber}`);
     } catch {
       showToast('Failed to send request. Please try again.');
     } finally {
       setRequestBusy(false);
     }
+  };
+
+  const handleConfirmWaterRequest = async () => {
+    const qty = Math.max(1, Number(waterBottleQty || 1));
+    await handleServiceAction(
+      'water',
+      `Requested ${qty}× Water Bottle (₹20/bottle added once served)`,
+      {
+        quantity: qty,
+        note: waterTempNote,
+      }
+    );
+    setWaterModalOpen(false);
   };
 
   // Suggestions shown inside the Order Drawer so customer can even add more items without closing the modal
@@ -498,10 +549,13 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
             <button
               type="button"
               className="btn-glass"
-              onClick={() => handleServiceAction('water', 'Water service request')}
+              onClick={() => {
+                setWaterBottleQty(1);
+                setWaterModalOpen(true);
+              }}
             >
               <GlassWater size={15} color="var(--gold-primary)" />
-              <span>Request Water</span>
+              <span>Request Water (₹20)</span>
             </button>
 
             <button
@@ -599,29 +653,59 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
                   </span>
                 </h3>
 
-                {/* WAITER BRINGING THIS ORDER */}
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    marginTop: 8,
-                    padding: '6px 14px',
-                    borderRadius: 'var(--radius-pill)',
-                    background: 'rgba(216, 164, 103, 0.14)',
-                    border: '1px solid var(--border-strong)',
-                    fontSize: '0.83rem',
-                    color: 'var(--gold-light)',
-                  }}
-                >
-                  <UserCheck size={15} color="#4ade80" />
-                  <span>
-                    Waiter Bringing Your Order:{' '}
-                    <strong style={{ color: 'var(--text-ivory)' }}>
-                      {activeOrder.waiterName || 'Assigned Table Server'}
-                    </strong>
-                  </span>
-                </div>
+                  {/* WAITER BRINGING THIS ORDER & SEATED MEMBERS */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      marginTop: 8,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '6px 14px',
+                        borderRadius: 'var(--radius-pill)',
+                        background: 'rgba(216, 164, 103, 0.14)',
+                        border: '1px solid var(--border-strong)',
+                        fontSize: '0.83rem',
+                        color: 'var(--gold-light)',
+                      }}
+                    >
+                      <UserCheck size={15} color="#4ade80" />
+                      <span>
+                        Waiter Bringing Your Order:{' '}
+                        <strong style={{ color: 'var(--text-ivory)' }}>
+                          {activeOrder.waiterName || 'Assigned Table Server'}
+                        </strong>
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '6px 13px',
+                        borderRadius: 'var(--radius-pill)',
+                        background: 'rgba(34, 197, 94, 0.12)',
+                        border: '1px solid rgba(34, 197, 94, 0.3)',
+                        fontSize: '0.8rem',
+                        color: '#4ade80',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Users size={14} />
+                      <span>
+                        {activeOrder.memberCount || 1}{' '}
+                        {(activeOrder.memberCount || 1) === 1 ? 'Member' : 'Members'} Seated
+                        {activeOrder.guestPhone ? ` · ${activeOrder.guestPhone}` : ''}
+                      </span>
+                    </div>
+                  </div>
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -1364,61 +1448,185 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
                 )}
               </div>
 
-              {/* GUEST DETAILS (CUSTOMER NAME IS REQUIRED BEFORE CONFIRMING ORDER!) */}
-              <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
-                <div>
-                  <label
-                    style={{
-                      display: 'block',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      color: 'var(--gold-light)',
-                      marginBottom: 5,
-                    }}
-                  >
-                    Your Name <span style={{ color: '#f87171' }}>* (Required to confirm order)</span>
-                  </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
+              {/* GUEST DETAILS: NAME, MOBILE NUMBER & HOW MANY MEMBERS SEATED */}
+              <div
+                style={{
+                  display: 'grid',
+                  gap: 12,
+                  marginBottom: 16,
+                  padding: '14px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        color: 'var(--gold-light)',
+                        marginBottom: 5,
+                      }}
+                    >
+                      Customer Name <span style={{ color: '#f87171' }}>*</span>
+                    </label>
                     <input
                       ref={nameInputRef}
                       type="text"
                       required
                       className="form-input"
-                      style={{
-                        borderColor: nameError ? '#ef4444' : undefined,
-                      }}
                       placeholder="Enter your full name *"
                       value={guestName}
                       onChange={(e) => {
                         setGuestName(e.target.value);
-                        if (nameError && e.target.value.trim()) setNameError('');
+                        if (formError) setFormError('');
                       }}
-                    />
-                    <input
-                      type="tel"
-                      className="form-input"
-                      placeholder="Mobile Number (optional)"
-                      value={guestPhone}
-                      onChange={(e) => setGuestPhone(e.target.value)}
                     />
                   </div>
-                  {nameError && (
-                    <div
+
+                  <div>
+                    <label
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        color: '#f87171',
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        marginTop: 6,
+                        display: 'block',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        color: 'var(--gold-light)',
+                        marginBottom: 5,
                       }}
                     >
-                      <AlertCircle size={14} />
-                      <span>{nameError}</span>
-                    </div>
-                  )}
+                      Mobile Number <span style={{ color: '#f87171' }}>*</span>
+                    </label>
+                    <input
+                      ref={phoneInputRef}
+                      type="tel"
+                      required
+                      className="form-input"
+                      placeholder="10-digit mobile number *"
+                      value={guestPhone}
+                      onChange={(e) => {
+                        setGuestPhone(e.target.value);
+                        if (formError) setFormError('');
+                      }}
+                    />
+                  </div>
                 </div>
+
+                {/* HOW MANY MEMBERS SEATED AT THIS TABLE */}
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 7,
+                    }}
+                  >
+                    <label
+                      style={{
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        color: 'var(--gold-light)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <Users size={14} /> How Many Members at Table?{' '}
+                      <span style={{ color: '#f87171' }}>*</span>
+                    </label>
+                    <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                      Table Capacity: {currentTableObj.seats || 4} Seats
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: 7,
+                    }}
+                  >
+                    {Array.from(
+                      { length: Math.max(Number(currentTableObj.seats || 4), 6) },
+                      (_, idx) => idx + 1
+                    ).map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setMemberCount(num)}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: '50%',
+                          fontWeight: 700,
+                          fontSize: '0.86rem',
+                          border:
+                            Number(memberCount) === num
+                              ? '2px solid #4ade80'
+                              : '1px solid var(--border-subtle)',
+                          background:
+                            Number(memberCount) === num
+                              ? 'rgba(34, 197, 94, 0.2)'
+                              : 'var(--bg-espresso)',
+                          color:
+                            Number(memberCount) === num
+                              ? '#4ade80'
+                              : 'var(--text-ivory)',
+                        }}
+                      >
+                        {num}
+                      </button>
+                    ))}
+
+                    <div className="qty-control" style={{ marginLeft: 'auto' }}>
+                      <button
+                        type="button"
+                        className="qty-btn"
+                        onClick={() =>
+                          setMemberCount((m) => Math.max(1, Number(m || 1) - 1))
+                        }
+                      >
+                        <Minus size={13} />
+                      </button>
+                      <span style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                        {memberCount} {Number(memberCount) === 1 ? 'Member' : 'Members'}
+                      </span>
+                      <button
+                        type="button"
+                        className="qty-btn"
+                        onClick={() => setMemberCount((m) => Number(m || 1) + 1)}
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {formError && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      color: '#f87171',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <AlertCircle size={14} />
+                    <span>{formError}</span>
+                  </div>
+                )}
 
                 <input
                   type="text"
@@ -1504,6 +1712,122 @@ export default function CustomerView({ state, tableNumber, scannedQrCode, showTo
                 </span>
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* WATER BOTTLE REQUEST MODAL (₹20/BOTTLE ADDED TO BILL WHEN RESOLVED) */}
+      {waterModalOpen && (
+        <div className="modal-backdrop" onClick={() => setWaterModalOpen(false)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.1em',
+                    color: 'var(--gold-primary)',
+                    fontWeight: 700,
+                  }}
+                >
+                  {currentTableObj.label} · Table Water Service
+                </span>
+                <h3 className="modal-title">Request Water Bottle (₹20 / Bottle)</h3>
+              </div>
+              <button
+                type="button"
+                className="icon-close"
+                onClick={() => setWaterModalOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: 16 }}>
+              Select how many 1L packaged water bottles you need.{' '}
+              <strong style={{ color: 'var(--gold-light)' }}>₹20 per bottle</strong> will be
+              automatically added to your table bill once delivered by your waiter.
+            </p>
+
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--gold-light)', marginBottom: 8 }}>
+                Number of Bottles
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {[1, 2, 3, 4].map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => setWaterBottleQty(num)}
+                    style={{
+                      padding: '8px 16px',
+                      borderRadius: 'var(--radius-pill)',
+                      fontWeight: 700,
+                      border:
+                        waterBottleQty === num
+                          ? '2px solid var(--gold-primary)'
+                          : '1px solid var(--border-subtle)',
+                      background:
+                        waterBottleQty === num
+                          ? 'rgba(216, 164, 103, 0.2)'
+                          : 'var(--bg-card)',
+                      color:
+                        waterBottleQty === num ? 'var(--gold-light)' : 'var(--text-ivory)',
+                    }}
+                  >
+                    {num} {num === 1 ? 'Bottle' : 'Bottles'} (₹{num * 20})
+                  </button>
+                ))}
+
+                <div className="qty-control" style={{ marginLeft: 'auto' }}>
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    onClick={() => setWaterBottleQty((q) => Math.max(1, q - 1))}
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <span style={{ fontWeight: 700 }}>{waterBottleQty}</span>
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    onClick={() => setWaterBottleQty((q) => q + 1)}
+                  >
+                    <Plus size={13} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+              {['Room Temperature', 'Chilled'].map((pref) => (
+                <button
+                  key={pref}
+                  type="button"
+                  className={`filter-chip ${waterTempNote === pref ? 'active' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setWaterTempNote(pref)}
+                >
+                  {pref}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="btn-gold"
+              style={{ width: '100%', padding: 14 }}
+              disabled={requestBusy}
+              onClick={handleConfirmWaterRequest}
+            >
+              <GlassWater size={17} />
+              <span>
+                {requestBusy
+                  ? 'Sending Water Request...'
+                  : `Request ${waterBottleQty}× Water Bottle (₹${waterBottleQty * 20} on Delivery)`}
+              </span>
+            </button>
           </div>
         </div>
       )}

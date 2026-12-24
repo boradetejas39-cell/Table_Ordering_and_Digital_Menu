@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  ArrowLeft,
   BellRing,
+  Calendar,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -11,15 +14,19 @@ import {
   Flame,
   Inbox,
   IndianRupee,
+  LayoutGrid,
   PackageCheck,
+  Phone,
   Plus,
   Printer,
   QrCode,
   Receipt,
+  RotateCcw,
   Save,
   Settings,
   Trash2,
   UserCheck,
+  Users,
   Utensils,
   UtensilsCrossed,
   XCircle,
@@ -29,6 +36,7 @@ import {
   createMenuItem,
   deleteMenuItem,
   deleteTable,
+  releaseTableSession,
   resolveServiceRequest,
   updateMenuItem,
   updateOrderStatus,
@@ -45,6 +53,904 @@ function formatElapsed(isoDate) {
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins}m ago`;
   return `${Math.floor(mins / 60)}h ${mins % 60}m ago`;
+}
+
+function formatDateHeading(dateKey) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(
+    today.getMonth() + 1
+  ).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const formatted = dt.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  return dateKey === todayKey ? `${formatted} (Today)` : formatted;
+}
+
+function getLocalDateKey(isoString) {
+  const dt = isoString ? new Date(isoString) : new Date();
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function formatTimeIST(isoString) {
+  if (!isoString) return '';
+  return new Date(isoString).toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function VisualTableFloorCard({
+  table,
+  activeOrder,
+  tableSession,
+  tableHistorySummary,
+  currency,
+  onReleaseTable,
+  onSelectTable,
+}) {
+  const capacity = Math.max(1, Number(table.seats || 4));
+  const isBooked = Boolean(activeOrder || tableSession?.booked);
+
+  // Number of customers currently sitting at the table
+  const seatedMembers = activeOrder
+    ? Number(activeOrder.memberCount || 0)
+    : Number(tableSession?.memberCount || 0);
+
+  const guestName = activeOrder?.guestName || tableSession?.guestName || '';
+  const guestPhone = activeOrder?.guestPhone || tableSession?.guestPhone || '';
+  const tableCode =
+    table.code || `TBL-${String(table.number).padStart(2, '0')}`;
+
+  // Split seats across Top row and Bottom row around the table structure
+  const totalChairsToDraw = Math.max(capacity, seatedMembers);
+  const topCount = Math.ceil(totalChairsToDraw / 2);
+  const bottomCount = totalChairsToDraw - topCount;
+
+  const topChairs = Array.from({ length: topCount }, (_, i) => i + 1);
+  const bottomChairs = Array.from(
+    { length: bottomCount },
+    (_, i) => topCount + i + 1
+  );
+
+  const sizeClass =
+    capacity <= 2
+      ? 'round'
+      : capacity <= 4
+      ? ''
+      : capacity <= 6
+      ? 'wide'
+      : 'grand';
+
+  return (
+    <div
+      className={`floor-table-card ${isBooked ? 'booked' : ''}`}
+      onClick={() => onSelectTable(table)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectTable(table);
+        }
+      }}
+    >
+      {/* TOP HEADER: TABLE LABEL + GREEN BOOKED DOT */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          gap: 10,
+        }}
+      >
+        <div>
+          <div
+            style={{
+              fontWeight: 700,
+              fontSize: '1.08rem',
+              color: 'var(--text-ivory)',
+            }}
+          >
+            {table.label}
+          </div>
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+            Max Capacity: <strong>{capacity} Customers</strong> · QR {tableCode}
+          </div>
+        </div>
+
+        {isBooked ? (
+          <span className="status-dot-pill booked">
+            <span className="green-live-dot" />
+            <span>{activeOrder ? 'Booked · Dining' : 'Booked · QR Scanned'}</span>
+          </span>
+        ) : (
+          <span className="status-dot-pill vacant">
+            <span className="vacant-dot" />
+            <span>Vacant</span>
+          </span>
+        )}
+      </div>
+
+      {/* ARCHITECTURAL TOP-DOWN TABLE & CHAIRS STRUCTURE */}
+      <div className="table-blueprint-stage">
+        {/* TOP CHAIRS */}
+        <div className="chair-row">
+          {topChairs.map((seatIndex) => {
+            const isSeatOccupied = seatIndex <= seatedMembers;
+            return (
+              <div
+                key={seatIndex}
+                className={`chair-node ${isSeatOccupied ? 'occupied' : ''}`}
+                title={
+                  isSeatOccupied
+                    ? `Seat ${seatIndex}: Occupied`
+                    : `Seat ${seatIndex}: Empty`
+                }
+              >
+                {isSeatOccupied ? <Check size={13} strokeWidth={3} /> : seatIndex}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* PHYSICAL TABLETOP WITH TABLE NUMBER & CAPACITY */}
+        <div className={`table-surface ${sizeClass} ${isBooked ? 'booked' : ''}`}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontFamily: 'var(--font-serif)',
+              fontSize: '1.35rem',
+              fontWeight: 700,
+              color: isBooked ? '#4ade80' : 'var(--gold-light)',
+              lineHeight: 1.1,
+            }}
+          >
+            {isBooked && <span className="green-live-dot" />}
+            <span>Table {String(table.number).padStart(2, '0')}</span>
+          </div>
+          <div
+            style={{
+              fontSize: '0.73rem',
+              color: 'var(--text-muted)',
+              marginTop: 3,
+              fontWeight: 600,
+            }}
+          >
+            {isBooked
+              ? seatedMembers > 0
+                ? `${seatedMembers} / ${capacity} Seated`
+                : `QR Active · ${capacity} Seats`
+              : `${capacity} Seats Available`}
+          </div>
+        </div>
+
+        {/* BOTTOM CHAIRS */}
+        <div className="chair-row">
+          {bottomChairs.map((seatIndex) => {
+            const isSeatOccupied = seatIndex <= seatedMembers;
+            return (
+              <div
+                key={seatIndex}
+                className={`chair-node bottom ${isSeatOccupied ? 'occupied' : ''}`}
+                title={
+                  isSeatOccupied
+                    ? `Seat ${seatIndex}: Occupied`
+                    : `Seat ${seatIndex}: Empty`
+                }
+              >
+                {isSeatOccupied ? <Check size={13} strokeWidth={3} /> : seatIndex}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* SIDE / ROW SEAT DOTS & TICKS INDICATOR */}
+      <div className="seat-ticks-strip">
+        <div style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+          <span style={{ color: 'var(--text-muted)' }}>Seated Customers: </span>
+          <strong style={{ color: isBooked ? '#4ade80' : 'var(--text-ivory)' }}>
+            {seatedMembers} / {capacity}
+          </strong>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          {Array.from({ length: totalChairsToDraw }, (_, idx) => {
+            const occupied = idx + 1 <= seatedMembers;
+            return (
+              <span
+                key={idx}
+                className={`seat-tick-dot ${occupied ? 'active' : ''}`}
+                title={occupied ? `Customer ${idx + 1} Seated` : `Seat ${idx + 1} Free`}
+              >
+                {occupied ? <Check size={12} strokeWidth={3} /> : '•'}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* LIVE CUSTOMER & ORDER DETAILS WHEN BOOKED */}
+      {isBooked ? (
+        <div
+          style={{
+            padding: '12px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'rgba(34, 197, 94, 0.08)',
+            border: '1px solid rgba(34, 197, 94, 0.25)',
+            display: 'grid',
+            gap: 6,
+            fontSize: '0.82rem',
+          }}
+        >
+          {guestName ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--text-ivory)', fontWeight: 700 }}>
+                {guestName}
+              </span>
+              {guestPhone && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    color: 'var(--gold-light)',
+                  }}
+                >
+                  <Phone size={12} /> {guestPhone}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div style={{ color: '#4ade80', fontWeight: 600 }}>
+              Customer scanned QR — currently browsing menu...
+            </div>
+          )}
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              color: 'var(--text-muted)',
+            }}
+          >
+            <span>
+              <Users size={12} style={{ display: 'inline', marginRight: 4 }} />
+              {seatedMembers > 0
+                ? `${seatedMembers} ${seatedMembers === 1 ? 'Customer' : 'Customers'} Seated`
+                : 'Awaiting member count'}
+            </span>
+
+            {activeOrder ? (
+              <strong style={{ color: 'var(--gold-light)' }}>
+                Order #{activeOrder.orderNumber} · {formatINR(activeOrder.total, currency)}
+              </strong>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReleaseTable(table.number);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontSize: '0.73rem',
+                  color: 'var(--text-muted)',
+                  textDecoration: 'underline',
+                }}
+              >
+                <RotateCcw size={11} /> Reset Vacant
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            fontSize: '0.78rem',
+            color: 'var(--text-dim)',
+            textAlign: 'center',
+            padding: '6px 0',
+          }}
+        >
+          Ready for guests — green dot activates automatically on QR scan
+        </div>
+      )}
+
+      {/* TABLE LIFETIME REVENUE PREVIEW & CLICK FOR HISTORY FOOTER */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          paddingTop: 10,
+          borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+          fontSize: '0.78rem',
+        }}
+      >
+        <span style={{ color: 'var(--text-muted)' }}>
+          History:{' '}
+          <strong style={{ color: 'var(--text-ivory)' }}>
+            {tableHistorySummary.orderCount}{' '}
+            {tableHistorySummary.orderCount === 1 ? 'Order' : 'Orders'}
+          </strong>{' '}
+          ·{' '}
+          <strong style={{ color: 'var(--gold-light)' }}>
+            {formatINR(tableHistorySummary.totalRevenue, currency)}
+          </strong>
+        </span>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 3,
+            color: 'var(--gold-primary)',
+            fontWeight: 700,
+          }}
+        >
+          View History <ChevronRight size={14} />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function TableHistoryDetailView({ table, orders, currency, onBack }) {
+  const [dateFilter, setDateFilter] = useState('all');
+
+  // All non-cancelled orders for this specific table (newest first)
+  const tableOrders = useMemo(
+    () =>
+      orders
+        .filter(
+          (o) =>
+            String(o.tableNumber) === String(table.number) &&
+            o.status !== 'cancelled'
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        ),
+    [orders, table.number]
+  );
+
+  // Distinct available dates for quick date filter chips
+  const availableDates = useMemo(() => {
+    const set = new Set();
+    for (const o of tableOrders) {
+      set.add(getLocalDateKey(o.createdAt));
+    }
+    return Array.from(set).sort((a, b) => (a < b ? 1 : -1));
+  }, [tableOrders]);
+
+  const filteredOrders = useMemo(() => {
+    if (dateFilter === 'all') return tableOrders;
+    return tableOrders.filter(
+      (o) => getLocalDateKey(o.createdAt) === dateFilter
+    );
+  }, [tableOrders, dateFilter]);
+
+  // Group filtered orders Date-Wise with daily subtotals
+  const dateGroups = useMemo(() => {
+    const map = new Map();
+    for (const ord of filteredOrders) {
+      const key = getLocalDateKey(ord.createdAt);
+      if (!map.has(key)) {
+        map.set(key, {
+          dateKey: key,
+          orders: [],
+          dayRevenue: 0,
+          dayPaidRevenue: 0,
+          dayPendingRevenue: 0,
+          dayGst: 0,
+        });
+      }
+      const grp = map.get(key);
+      const amt = Number(ord.total || 0);
+      grp.orders.push(ord);
+      grp.dayRevenue += amt;
+      grp.dayGst += Number(ord.tax || 0);
+      if (ord.paymentStatus === 'paid') grp.dayPaidRevenue += amt;
+      else grp.dayPendingRevenue += amt;
+    }
+    return Array.from(map.values());
+  }, [filteredOrders]);
+
+  // Table-wide totals across the currently selected view (all dates or selected date)
+  const summary = useMemo(() => {
+    let totalRev = 0;
+    let paidRev = 0;
+    let pendingRev = 0;
+    let totalGst = 0;
+    let totalGuests = 0;
+
+    for (const ord of filteredOrders) {
+      const amt = Number(ord.total || 0);
+      totalRev += amt;
+      totalGst += Number(ord.tax || 0);
+      totalGuests += Number(ord.memberCount || 1);
+      if (ord.paymentStatus === 'paid') paidRev += amt;
+      else pendingRev += amt;
+    }
+
+    return {
+      orderCount: filteredOrders.length,
+      totalRev,
+      paidRev,
+      pendingRev,
+      totalGst,
+      totalGuests,
+      avgOrder:
+        filteredOrders.length > 0
+          ? Math.round(totalRev / filteredOrders.length)
+          : 0,
+    };
+  }, [filteredOrders]);
+
+  const tableCode =
+    table.code || `TBL-${String(table.number).padStart(2, '0')}`;
+
+  return (
+    <div>
+      {/* HEADER WITH BACK BUTTON */}
+      <div className="staff-header">
+        <div>
+          <button
+            type="button"
+            className="btn-glass"
+            style={{ marginBottom: 12, padding: '8px 15px', fontSize: '0.82rem' }}
+            onClick={onBack}
+          >
+            <ArrowLeft size={15} color="var(--gold-primary)" />
+            <span>Back to All Tables Floor Plan</span>
+          </button>
+          <p className="hero-eyebrow">
+            {tableCode} · Capacity {table.seats} Guests · Complete Table Ledger
+          </p>
+          <h1 className="staff-title">{table.label} — Order &amp; Revenue History</h1>
+        </div>
+
+        {/* DATE PICKER & RESET */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Calendar size={16} color="var(--gold-primary)" />
+          <input
+            type="date"
+            className="form-input"
+            style={{ width: 165, padding: '8px 12px' }}
+            value={dateFilter === 'all' ? '' : dateFilter}
+            onChange={(e) => setDateFilter(e.target.value || 'all')}
+          />
+          {dateFilter !== 'all' && (
+            <button
+              type="button"
+              className="filter-chip active"
+              onClick={() => setDateFilter('all')}
+            >
+              Show All Dates
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* QUICK DATE CHIPS */}
+      {availableDates.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            gap: 8,
+            flexWrap: 'wrap',
+            marginBottom: 22,
+          }}
+        >
+          <button
+            type="button"
+            className={`filter-chip ${dateFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setDateFilter('all')}
+          >
+            All Dates ({tableOrders.length})
+          </button>
+          {availableDates.map((dk) => (
+            <button
+              key={dk}
+              type="button"
+              className={`filter-chip ${dateFilter === dk ? 'active' : ''}`}
+              onClick={() => setDateFilter(dk)}
+            >
+              {formatDateHeading(dk)}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* TABLE REVENUE & ORDER KPI SUMMARY */}
+      <div className="stats-grid">
+        <div className="stat-card">
+          <div className="stat-label">Total Revenue from Table</div>
+          <div className="stat-value">
+            {formatINR(summary.totalRev, currency)}
+          </div>
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 4 }}>
+            Includes {formatINR(summary.totalGst, currency)} GST (5%)
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-label">Collected (Paid Orders)</div>
+          <div className="stat-value" style={{ color: '#4ade80' }}>
+            {formatINR(summary.paidRev, currency)}
+          </div>
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 4 }}>
+            Pending Active Bill: {formatINR(summary.pendingRev, currency)}
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-label">Total Orders on This Table</div>
+          <div className="stat-value">{summary.orderCount}</div>
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 4 }}>
+            Avg Revenue / Order: {formatINR(summary.avgOrder, currency)}
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-label">Total Customers Seated</div>
+          <div className="stat-value">{summary.totalGuests}</div>
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 4 }}>
+            Across {summary.orderCount}{' '}
+            {summary.orderCount === 1 ? 'dining session' : 'dining sessions'}
+          </div>
+        </div>
+      </div>
+
+      {/* DATE-WISE ORDER HISTORY & PER-ORDER REVENUE */}
+      {dateGroups.length === 0 ? (
+        <div
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '54px 24px',
+            textAlign: 'center',
+            color: 'var(--text-muted)',
+          }}
+        >
+          No orders recorded for {table.label}
+          {dateFilter !== 'all' ? ` on ${formatDateHeading(dateFilter)}` : ' yet'}.
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gap: 26 }}>
+          {dateGroups.map((group) => (
+            <section
+              key={group.dateKey}
+              style={{
+                background: 'var(--bg-espresso)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 'var(--radius-lg)',
+                padding: '20px 22px',
+              }}
+            >
+              {/* DATE HEADER & DAILY REVENUE TOTAL */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                  paddingBottom: 14,
+                  marginBottom: 16,
+                  borderBottom: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Calendar size={18} color="var(--gold-primary)" />
+                  <div>
+                    <h3
+                      style={{
+                        fontFamily: 'var(--font-serif)',
+                        fontSize: '1.5rem',
+                        color: 'var(--gold-light)',
+                      }}
+                    >
+                      {formatDateHeading(group.dateKey)}
+                    </h3>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {group.orders.length}{' '}
+                      {group.orders.length === 1 ? 'Order' : 'Orders'} on this date
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'right' }}>
+                  <div
+                    style={{
+                      fontSize: '0.73rem',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.08em',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    Date Total Revenue
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: 'var(--font-serif)',
+                      fontSize: '1.65rem',
+                      fontWeight: 700,
+                      color: '#4ade80',
+                    }}
+                  >
+                    {formatINR(group.dayRevenue, currency)}
+                  </div>
+                </div>
+              </div>
+
+              {/* INDIVIDUAL ORDERS & REVENUE GENERATED FROM EACH ORDER */}
+              <div style={{ display: 'grid', gap: 14 }}>
+                {group.orders.map((ord) => {
+                  const isPaid = ord.paymentStatus === 'paid';
+                  return (
+                    <div
+                      key={ord.id}
+                      style={{
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: '16px 18px',
+                        display: 'grid',
+                        gap: 12,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: 10,
+                        }}
+                      >
+                        <div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <strong
+                              style={{
+                                fontSize: '1.08rem',
+                                color: 'var(--text-ivory)',
+                              }}
+                            >
+                              Order #{ord.orderNumber}
+                            </strong>
+                            <span
+                              style={{
+                                fontSize: '0.78rem',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              · {formatTimeIST(ord.createdAt)}
+                            </span>
+                            <span
+                              style={{
+                                padding: '3px 10px',
+                                borderRadius: '999px',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                background: isPaid
+                                  ? 'rgba(34, 197, 94, 0.16)'
+                                  : 'rgba(224, 159, 62, 0.16)',
+                                color: isPaid ? '#4ade80' : '#fbbf24',
+                              }}
+                            >
+                              {isPaid
+                                ? `PAID ✓ (${ord.paymentMethod || 'Settled'})`
+                                : 'ACTIVE · PAYMENT PENDING'}
+                            </span>
+                          </div>
+
+                          <div
+                            style={{
+                              fontSize: '0.82rem',
+                              color: 'var(--text-muted)',
+                              marginTop: 4,
+                            }}
+                          >
+                            Customer:{' '}
+                            <strong style={{ color: 'var(--text-ivory)' }}>
+                              {ord.guestName || 'Walk-in Guest'}
+                            </strong>
+                            {ord.guestPhone ? ` · ${ord.guestPhone}` : ''}
+                            {ord.memberCount
+                              ? ` · ${ord.memberCount} ${
+                                  Number(ord.memberCount) === 1
+                                    ? 'Member'
+                                    : 'Members'
+                                } Seated`
+                              : ''}
+                            {ord.waiterName ? ` · Waiter: ${ord.waiterName}` : ''}
+                          </div>
+                        </div>
+
+                        {/* REVENUE GENERATED FROM THIS SPECIFIC ORDER */}
+                        <div
+                          style={{
+                            padding: '8px 14px',
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'rgba(216, 164, 103, 0.12)',
+                            border: '1px solid var(--border-strong)',
+                            textAlign: 'right',
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: '0.7rem',
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.06em',
+                              color: 'var(--gold-primary)',
+                              fontWeight: 700,
+                            }}
+                          >
+                            Order Revenue
+                          </div>
+                          <div
+                            style={{
+                              fontSize: '1.22rem',
+                              fontWeight: 800,
+                              color: 'var(--gold-light)',
+                            }}
+                          >
+                            {formatINR(ord.total, currency)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* ORDERED ITEMS LIST */}
+                      <div
+                        style={{
+                          display: 'grid',
+                          gap: 5,
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'rgba(0, 0, 0, 0.25)',
+                          fontSize: '0.84rem',
+                        }}
+                      >
+                        {(ord.items || []).map((it, idx) => {
+                          const unit =
+                            Number(it.price || 0) +
+                            (it.selectedAddons || []).reduce(
+                              (s, a) => s + Number(a.price || 0),
+                              0
+                            );
+                          return (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                              }}
+                            >
+                              <span>
+                                <strong style={{ color: 'var(--gold-light)' }}>
+                                  {it.quantity}×
+                                </strong>{' '}
+                                {it.name}
+                                {it.selectedAddons?.length > 0
+                                  ? ` (+ ${it.selectedAddons
+                                      .map((a) => a.name)
+                                      .join(', ')})`
+                                  : ''}
+                              </span>
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                {formatINR(unit * it.quantity, currency)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* SUBTOTAL + GST LINE */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          fontSize: '0.79rem',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        <span>
+                          {ord.rounds?.length || 1}{' '}
+                          {(ord.rounds?.length || 1) === 1 ? 'Batch' : 'Batches'} ·{' '}
+                          {(ord.items || []).reduce(
+                            (s, i) => s + Number(i.quantity || 1),
+                            0
+                          )}{' '}
+                          Items
+                        </span>
+                        <span>
+                          Subtotal: {formatINR(ord.subtotal, currency)} + CGST:{' '}
+                          {formatINR(ord.cgst, currency)} + SGST:{' '}
+                          {formatINR(ord.sgst, currency)} ={' '}
+                          <strong style={{ color: 'var(--gold-light)' }}>
+                            {formatINR(ord.total, currency)}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+
+          {/* GRAND TOTAL BAR FOR THIS TABLE */}
+          <div
+            style={{
+              padding: '18px 24px',
+              borderRadius: 'var(--radius-md)',
+              background:
+                'linear-gradient(135deg, rgba(216, 164, 103, 0.2), rgba(34, 197, 94, 0.12))',
+              border: '1px solid var(--gold-primary)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontSize: '0.76rem',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.1em',
+                  color: 'var(--gold-primary)',
+                  fontWeight: 700,
+                }}
+              >
+                Cumulative Table Total ({summary.orderCount}{' '}
+                {summary.orderCount === 1 ? 'Order' : 'Orders'})
+              </div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+                {table.label} — Grand Total Revenue Generated
+              </div>
+            </div>
+            <div
+              style={{
+                fontFamily: 'var(--font-serif)',
+                fontSize: '2.1rem',
+                fontWeight: 700,
+                color: 'var(--gold-light)',
+              }}
+            >
+              {formatINR(summary.totalRev, currency)}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function TableQrCard({
@@ -260,6 +1166,7 @@ export default function AdminView({ state, showToast }) {
     tables,
     orders,
     serviceRequests,
+    tableSessions = {},
     waiters = ['Aarav Sharma', 'Rohan Verma', 'Priya Nair', 'Vikram Singh', 'Ananya Joshi'],
   } = state;
   const currency = restaurant.currency || '₹';
@@ -276,7 +1183,8 @@ export default function AdminView({ state, showToast }) {
     }
   };
 
-  const [section, setSection] = useState('revenue');
+  const [section, setSection] = useState('tables_floor');
+  const [selectedHistoryTableId, setSelectedHistoryTableId] = useState(null);
   const [baseUrl, setBaseUrl] = useState(() => window.location.origin);
 
   // New table form
@@ -397,6 +1305,62 @@ export default function AdminView({ state, showToast }) {
     () => serviceRequests.filter((r) => r.status === 'pending'),
     [serviceRequests]
   );
+
+  // Live floor occupancy summary across all tables
+  const floorStats = useMemo(() => {
+    let bookedTablesCount = 0;
+    let totalCapacity = 0;
+    let totalSeatedMembers = 0;
+
+    for (const tbl of tables) {
+      totalCapacity += Number(tbl.seats || 4);
+      const activeOrd = unpaidActiveOrders.find(
+        (o) => String(o.tableNumber) === String(tbl.number)
+      );
+      const sess = tableSessions[String(tbl.number)];
+      if (activeOrd || sess?.booked) {
+        bookedTablesCount += 1;
+        totalSeatedMembers += Number(
+          activeOrd?.memberCount || sess?.memberCount || 0
+        );
+      }
+    }
+
+    return {
+      totalTables: tables.length,
+      bookedTablesCount,
+      vacantTablesCount: Math.max(0, tables.length - bookedTablesCount),
+      totalCapacity,
+      totalSeatedMembers,
+    };
+  }, [tables, unpaidActiveOrders, tableSessions]);
+
+  // Per-table order count & revenue map for quick preview on each floor table card
+  const perTableHistoryMap = useMemo(() => {
+    const map = {};
+    for (const o of orders) {
+      if (o.status === 'cancelled') continue;
+      const key = String(o.tableNumber);
+      if (!map[key]) map[key] = { orderCount: 0, totalRevenue: 0 };
+      map[key].orderCount += 1;
+      map[key].totalRevenue += Number(o.total || 0);
+    }
+    return map;
+  }, [orders]);
+
+  const selectedHistoryTable = useMemo(
+    () => tables.find((t) => t.id === selectedHistoryTableId) || null,
+    [tables, selectedHistoryTableId]
+  );
+
+  const handleReleaseScannedTable = async (tblNum) => {
+    try {
+      await releaseTableSession(tblNum);
+      showToast(`Table ${tblNum} reset to Vacant`);
+    } catch {
+      showToast('Failed to reset table');
+    }
+  };
 
   // REVENUE SYSTEM ANALYTICS
   const revenueAnalytics = useMemo(() => {
@@ -644,6 +1608,8 @@ export default function AdminView({ state, showToast }) {
               {order.guestName && (
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-ivory)', marginTop: 2 }}>
                   Customer: <strong>{order.guestName}</strong>
+                  {order.guestPhone ? ` · ${order.guestPhone}` : ''}
+                  {order.memberCount ? ` · ${order.memberCount} Members` : ''}
                 </div>
               )}
               <div style={{ fontSize: '0.8rem', color: 'var(--gold-light)', marginTop: 2 }}>
@@ -776,7 +1742,35 @@ export default function AdminView({ state, showToast }) {
         </div>
 
         <nav className="panel-nav">
-          <div className="panel-nav-group-label">Finance &amp; Analytics</div>
+          <div className="panel-nav-group-label">Floor &amp; Finance</div>
+          <button
+            type="button"
+            className={`panel-nav-btn ${
+              section === 'tables_floor' ? 'active' : ''
+            }`}
+            onClick={() => {
+              setSection('tables_floor');
+              setSelectedHistoryTableId(null);
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <LayoutGrid size={16} /> Table Management
+            </span>
+            <span
+              className="panel-count-pill"
+              style={{
+                background:
+                  floorStats.bookedTablesCount > 0
+                    ? 'rgba(34, 197, 94, 0.2)'
+                    : undefined,
+                color:
+                  floorStats.bookedTablesCount > 0 ? '#4ade80' : undefined,
+              }}
+            >
+              {floorStats.bookedTablesCount}/{floorStats.totalTables}
+            </span>
+          </button>
+
           <button
             type="button"
             className={`panel-nav-btn ${section === 'revenue' ? 'active' : ''}`}
@@ -913,6 +1907,133 @@ export default function AdminView({ state, showToast }) {
 
       {/* MAIN ADMIN PANEL AREA */}
       <main className="panel-main">
+        {/* SECTION 0: VISUAL TABLE MANAGEMENT & CLICKABLE TABLE ORDER/REVENUE HISTORY */}
+        {section === 'tables_floor' &&
+          (selectedHistoryTable ? (
+            <TableHistoryDetailView
+              table={selectedHistoryTable}
+              orders={orders}
+              currency={currency}
+              onBack={() => setSelectedHistoryTableId(null)}
+            />
+          ) : (
+            <div>
+              <div className="staff-header">
+                <div>
+                  <p className="hero-eyebrow">
+                    Live Dining Floor Plan · Click Any Table for Date-Wise Order &amp; Revenue History
+                  </p>
+                  <h1 className="staff-title">
+                    Table Structure &amp; Live Customer Occupancy
+                  </h1>
+                </div>
+
+                <form
+                  onSubmit={handleCreateTable}
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    alignItems: 'center',
+                  }}
+                >
+                  <input
+                    type="text"
+                    required
+                    className="form-input"
+                    style={{ width: 115, padding: '9px 12px' }}
+                    placeholder="Table # (9)"
+                    value={newTableNum}
+                    onChange={(e) => setNewTableNum(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    max="20"
+                    className="form-input"
+                    style={{ width: 95, padding: '9px 12px' }}
+                    placeholder="Seats"
+                    value={newTableSeats}
+                    onChange={(e) => setNewTableSeats(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-gold"
+                    style={{ padding: '10px 18px' }}
+                  >
+                    <Plus size={15} /> Add Table
+                  </button>
+                </form>
+              </div>
+
+              {/* LIVE FLOOR OCCUPANCY STATS */}
+              <div className="stats-grid">
+                <div className="stat-card">
+                  <div className="stat-label">Booked / QR Active Tables</div>
+                  <div
+                    className="stat-value"
+                    style={{
+                      color: '#4ade80',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <span className="green-live-dot" />
+                    <span>
+                      {floorStats.bookedTablesCount} / {floorStats.totalTables}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="stat-card">
+                  <div className="stat-label">Vacant Tables</div>
+                  <div className="stat-value">{floorStats.vacantTablesCount}</div>
+                </div>
+
+                <div className="stat-card">
+                  <div className="stat-label">Customers Currently Seated</div>
+                  <div className="stat-value" style={{ color: '#4ade80' }}>
+                    {floorStats.totalSeatedMembers}
+                  </div>
+                </div>
+
+                <div className="stat-card">
+                  <div className="stat-label">Total Restaurant Seat Capacity</div>
+                  <div className="stat-value">{floorStats.totalCapacity} Seats</div>
+                </div>
+              </div>
+
+              {/* VISUAL TABLE CARDS WITH CHAIR TICKS & GREEN BOOKED DOT */}
+              <div className="floor-grid">
+                {tables.map((tbl) => {
+                  const activeOrd = unpaidActiveOrders.find(
+                    (o) => String(o.tableNumber) === String(tbl.number)
+                  );
+                  const sess = tableSessions[String(tbl.number)];
+                  const histSummary = perTableHistoryMap[String(tbl.number)] || {
+                    orderCount: 0,
+                    totalRevenue: 0,
+                  };
+                  return (
+                    <VisualTableFloorCard
+                      key={tbl.id}
+                      table={tbl}
+                      activeOrder={activeOrd}
+                      tableSession={sess}
+                      tableHistorySummary={histSummary}
+                      currency={currency}
+                      onReleaseTable={handleReleaseScannedTable}
+                      onSelectTable={(clickedTable) =>
+                        setSelectedHistoryTableId(clickedTable.id)
+                      }
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+
         {/* SECTION 1: DEDICATED REVENUE SYSTEM */}
         {section === 'revenue' && (
           <div>
@@ -1362,19 +2483,32 @@ export default function AdminView({ state, showToast }) {
                       </strong>{' '}
                       —{' '}
                       {reqItem.type === 'water'
-                        ? 'Requested Water'
+                        ? `Requested ${reqItem.quantity || 1}× Water Bottle${
+                            reqItem.note ? ` (${reqItem.note})` : ''
+                          } · ₹20/bottle (+₹${(reqItem.quantity || 1) * 20} to Bill)`
                         : 'Requested Server Assistance'}
                     </div>
                     <button
                       type="button"
                       className="btn-gold"
                       onClick={() =>
-                        resolveServiceRequest(reqItem.id).then(() =>
-                          showToast('Resolved table request')
+                        resolveServiceRequest(reqItem.id, {
+                          quantity: reqItem.quantity || 1,
+                        }).then(() =>
+                          showToast(
+                            reqItem.type === 'water'
+                              ? `Water delivered — added ₹${
+                                  (reqItem.quantity || 1) * 20
+                                } to Table ${reqItem.tableNumber} bill`
+                              : 'Resolved table request'
+                          )
                         )
                       }
                     >
-                      <Check size={15} /> Resolve
+                      <Check size={15} />{' '}
+                      {reqItem.type === 'water'
+                        ? `Deliver & Add ₹${(reqItem.quantity || 1) * 20} to Bill`
+                        : 'Resolve'}
                     </button>
                   </div>
                 ))}

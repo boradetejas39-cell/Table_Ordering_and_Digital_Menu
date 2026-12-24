@@ -133,8 +133,16 @@ export default function KitchenView({ state, showToast }) {
 
   const handleResolveAlert = async (reqItem) => {
     try {
-      await resolveServiceRequest(reqItem.id);
-      showToast(`Resolved Table ${reqItem.tableNumber} service request`);
+      await resolveServiceRequest(reqItem.id, {
+        quantity: reqItem.quantity || 1,
+      });
+      showToast(
+        reqItem.type === 'water'
+          ? `Delivered ${reqItem.quantity || 1}× Water Bottle to Table ${
+              reqItem.tableNumber
+            } (added to table bill)`
+          : `Resolved Table ${reqItem.tableNumber} service request`
+      );
     } catch {
       showToast('Failed to resolve request');
     }
@@ -221,6 +229,13 @@ export default function KitchenView({ state, showToast }) {
                   KOT #{round.kotNumber}
                   {order.guestName ? ` · ${order.guestName}` : ''}
                 </h3>
+                {(order.memberCount || order.guestPhone) && (
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                    {order.memberCount ? `${order.memberCount} Members Seated` : ''}
+                    {order.memberCount && order.guestPhone ? ' · ' : ''}
+                    {order.guestPhone ? order.guestPhone : ''}
+                  </div>
+                )}
               </div>
 
               <span
@@ -628,7 +643,9 @@ export default function KitchenView({ state, showToast }) {
                       </div>
                       <div style={{ fontSize: '0.9rem', color: 'var(--text-ivory)' }}>
                         {reqItem.type === 'water'
-                          ? 'Requested Table Water Refill'
+                          ? `Requested ${reqItem.quantity || 1}× Water Bottle${
+                              reqItem.note ? ` (${reqItem.note})` : ''
+                            }`
                           : reqItem.type === 'bill'
                           ? 'Requested Bill Assistance'
                           : 'Called Server to Table'}
@@ -639,7 +656,10 @@ export default function KitchenView({ state, showToast }) {
                       className="btn-gold"
                       onClick={() => handleResolveAlert(reqItem)}
                     >
-                      <Check size={15} /> Mark Attended
+                      <Check size={15} />{' '}
+                      {reqItem.type === 'water'
+                        ? 'Deliver Bottle & Resolve'
+                        : 'Mark Attended'}
                     </button>
                   </div>
                 ))}

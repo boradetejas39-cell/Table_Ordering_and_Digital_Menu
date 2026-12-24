@@ -1,5 +1,6 @@
 export const initialState = {
-  schemaVersion: 4,
+  schemaVersion: 6,
+  tableSessions: {},
   waiters: [
     'Aarav Sharma',
     'Rohan Verma',
@@ -136,7 +137,7 @@ export const initialState = {
       categoryId: 'cellar',
       name: 'Packaged Mineral Water Bottle (1L)',
       description: 'Pure packaged drinking water bottle (1 Litre) — served chilled or at room temperature.',
-      price: 60,
+      price: 20,
       dietary: 'Veg',
       prepTime: '2 min',
       popular: true,
